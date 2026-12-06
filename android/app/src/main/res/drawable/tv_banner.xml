@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Leanback launcher banner uses the standard 320 x 180 dimensions. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    tools:ignore="VectorRaster"
+    android:width="320dp" android:height="180dp"
+    android:viewportWidth="320" android:viewportHeight="180">
+    <path android:fillColor="#0C1119" android:pathData="M0,0H320V180H0Z" />
+    <path android:fillColor="#1D2938" android:pathData="M0,154H320V180H0Z" />
+    <path android:fillColor="#C3F36D" android:pathData="M57,71H91V80L69,100H91V109H57V100L79,80H57ZM101,71H127L132,76V104L127,109H101L96,104V76ZM105,80V100H123V80ZM137,71H147L155,98L163,71H173L160,109H150ZM179,71H190V109H179ZM205,71H231L236,76V104L231,109H205L200,104V76ZM209,80V100H227V80Z" />
+</vector>

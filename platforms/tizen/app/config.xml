@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<widget xmlns="http://www.w3.org/ns/widgets"
+        xmlns:tizen="http://tizen.org/ns/widgets"
+        id="https://telegram-news.top/"
+        version="1.0.0"
+        viewmodes="fullscreen">
+    <tizen:application id="zovioTz001.ZOVIO" package="zovioTz001" required_version="2.3"/>
+    <tizen:profile name="tv"/>
+    <content src="index.html"/>
+    <name>ZOVIO</name>
+    <icon src="icon.png"/>
+    <access origin="https://telegram-news.top" subdomains="false"/>
+    <tizen:allow-navigation>telegram-news.top</tizen:allow-navigation>
+</widget>

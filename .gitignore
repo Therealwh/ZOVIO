@@ -1,0 +1,48 @@
+# Local requirements and tooling
+/promt*.md
+/prompts/
+/.work/
+/.zcode/
+/.agents/
+
+# Secrets and machine-specific configuration
+.env
+.env.*
+!.env.example
+local.properties
+keystore.properties
+*.jks
+*.keystore
+*.key
+*.p12
+*.pfx
+*.pem
+id_rsa*
+id_ed25519*
+
+# Private server exports and database snapshots
+/backups/
+/dumps/
+/production/
+*.db
+*.sqlite
+*.sqlite3
+*.sql.gz
+*.dump
+
+# Build outputs and caches
+.gradle/
+.kotlin/
+.idea/
+node_modules/
+build/
+dist/
+__pycache__/
+*.pyc
+/artifacts/
+*.apk
+*.aab
+*.wgt
+*.ipk
+/platforms/tizen/app/.buildResult/
+*.iml

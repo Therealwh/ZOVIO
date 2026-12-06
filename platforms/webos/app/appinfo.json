@@ -1,0 +1,11 @@
+{
+  "id": "app.zovio.webos",
+  "version": "1.0.0",
+  "vendor": "ZOVIO",
+  "type": "web",
+  "main": "index.html",
+  "title": "ZOVIO",
+  "icon": "icon.png",
+  "largeIcon": "large-icon.png",
+  "requiredACG": []
+}
