@@ -6,10 +6,10 @@ import org.junit.Test
 class WebNavigationTest {
     private val navigation = WebNavigation("https://staging.example.org:8443", "0.2.3")
 
-    @Test fun `fresh launches report the shell platform and release version and keep TV mode`() {
-        assertEquals("https://staging.example.org:8443/catalog?zovio=tv&zovio_platform=android-tv&zovio_version=0.2.3",
+    @Test fun `fresh launches open the homepage with the shell version and TV mode`() {
+        assertEquals("https://staging.example.org:8443/?zovio=tv&zovio_platform=android-tv&zovio_version=0.2.3",
             navigation.startPage(tv = true))
-        assertEquals("https://staging.example.org:8443/catalog?zovio_platform=android&zovio_version=0.2.3",
+        assertEquals("https://staging.example.org:8443/?zovio_platform=android&zovio_version=0.2.3",
             navigation.startPage(tv = false))
     }
 
@@ -60,7 +60,8 @@ class WebNavigationTest {
     @Test fun `GitHub handoff requires a click on a ZOVIO release page or APK`() {
         val github = "https://github.com/Therealwh/ZOVIO/releases"
         val allowed = listOf(github, "$github/latest", "$github/tag/v0.1.0",
-            "$github/download/v0.1.0/ZOVIO-debug.apk", "$github/latest/download/ZOVIO-debug.apk")
+            "$github/download/v0.1.0/ZOVIO-debug.apk", "$github/latest/download/ZOVIO-debug.apk",
+            "$github/download/v0.1.2/ZOVIO.apk", "$github/latest/download/ZOVIO.apk")
         for (url in allowed) {
             assertEquals(url, WebNavigation.Destination.EXTERNAL_APP,
                 navigation.forRequest(url, mainFrame = true, userGesture = true))

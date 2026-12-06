@@ -7,7 +7,13 @@ plugins {
 
 val configuredOrigin = providers.gradleProperty("zovio.siteOrigin").orElse("https://telegram-news.top").get()
 val siteOrigin = URI(configuredOrigin)
-val updateVersion = "0.1.0"
+val updateVersion = "0.1.2"
+val releaseCode = providers.gradleProperty("zovio.versionCode").map(String::toInt).orElse(9)
+val releaseSigning = listOf("ZOVIO_KEYSTORE", "ZOVIO_STORE_PASSWORD", "ZOVIO_KEY_ALIAS", "ZOVIO_KEY_PASSWORD")
+    .map { providers.environmentVariable(it).orNull?.takeIf(String::isNotEmpty) }
+require(releaseSigning.all { it == null } || releaseSigning.none { it == null }) {
+    "Set all four ZOVIO signing variables to build a signed release."
+}
 require(siteOrigin.scheme == "https" && siteOrigin.host != null && siteOrigin.userInfo == null &&
     siteOrigin.rawQuery == null && siteOrigin.rawFragment == null && siteOrigin.path in listOf("", "/")) {
     "zovio.siteOrigin must be an HTTPS origin"
@@ -21,10 +27,22 @@ android {
         applicationId = "app.zovio.android"
         minSdk = 24
         targetSdk = 36
-        versionCode = 1
+        versionCode = releaseCode.get()
         versionName = updateVersion
         buildConfigField("String", "UPDATE_VERSION", "\"$updateVersion\"")
         buildConfigField("String", "SITE_ORIGIN", "\"${siteOrigin.toASCIIString().trimEnd('/')}\"")
+    }
+
+    if (releaseSigning.none { it == null }) {
+        val (path, password, alias, keyPassword) = releaseSigning
+        val releaseKey = signingConfigs.create("production") {
+            storeFile = file(requireNotNull(path))
+            storeType = "PKCS12"
+            storePassword = password
+            keyAlias = alias
+            this.keyPassword = keyPassword
+        }
+        buildTypes.getByName("release").signingConfig = releaseKey
     }
 
     buildTypes {

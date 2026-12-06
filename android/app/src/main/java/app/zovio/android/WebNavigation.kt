@@ -10,7 +10,7 @@ internal class WebNavigation(origin: String, private val updateVersion: String) 
             it.encodedPath == "/" && it.query == null && it.fragment == null)
     }
 
-    fun startPage(tv: Boolean): String = site.newBuilder().encodedPath("/catalog").apply {
+    fun startPage(tv: Boolean): String = site.newBuilder().apply {
         if (tv) addQueryParameter("zovio", "tv")
         addQueryParameter("zovio_platform", if (tv) "android-tv" else "android")
         addQueryParameter("zovio_version", updateVersion)
@@ -62,7 +62,7 @@ internal class WebNavigation(origin: String, private val updateVersion: String) 
         )
         const val RELEASE_TAG = "v(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)"
         val githubReleasePath = Regex(
-            "/Therealwh/ZOVIO/releases(?:/latest|/tag/$RELEASE_TAG|/(?:latest/download|download/$RELEASE_TAG)/ZOVIO-debug\\.apk)?",
+            "/Therealwh/ZOVIO/releases(?:/latest|/tag/$RELEASE_TAG|/(?:latest/download|download/$RELEASE_TAG)/ZOVIO(?:-debug)?\\.apk)?",
         )
     }
 }

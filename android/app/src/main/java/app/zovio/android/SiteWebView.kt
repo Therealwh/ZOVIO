@@ -45,6 +45,14 @@ internal class SiteWebView(
         visibility = View.INVISIBLE
     }
     private val browserHolder = FrameLayout(activity)
+    private val startup = activity.layoutInflater.inflate(R.layout.zovio_startup, browserHolder, false)
+    private var firstPageVisible = false
+    private val startupTimeout = Runnable {
+        if (startup.isVisible) {
+            web?.stopLoading()
+            showError("Не удалось открыть ZOVIO. Проверьте подключение к интернету.")
+        }
+    }
     private val errorMessage = TextView(activity).apply { setTextColor(Color.WHITE) }
     private val retry = Button(activity).apply {
         text = "Повторить"
@@ -74,11 +82,13 @@ internal class SiteWebView(
         }
         content.addView(loading, LinearLayout.LayoutParams(-1, dp(3)))
         content.addView(browserHolder, LinearLayout.LayoutParams(-1, 0, 1f))
+        browserHolder.addView(startup)
         browserHolder.addView(errorPanel, FrameLayout.LayoutParams(-1, -1))
     }
 
     fun start(state: Bundle?) {
         val browser = createWebView()
+        showStartup()
         val restored = state?.let(browser::restoreState)?.currentItem?.url
         if (restored != null && navigation.isSite(restored)) {
             lastPage = restored
@@ -110,6 +120,7 @@ internal class SiteWebView(
     fun save(): Bundle? = web?.let { browser -> Bundle().takeIf { browser.saveState(it) != null } }
 
     fun destroy() {
+        startup.removeCallbacks(startupTimeout)
         hideFullscreen()
         web?.let(::disposeWebView)
     }
@@ -125,6 +136,7 @@ internal class SiteWebView(
         val browser = web ?: createWebView()
         val retrying = errorPanel.isVisible
         hideError()
+        if (!firstPageVisible) showStartup()
         if (retrying && browser.url == url) browser.reload() else browser.loadUrl(url)
     }
 
@@ -181,7 +193,18 @@ internal class SiteWebView(
         }
 
         override fun onPageFinished(view: WebView, url: String) {
-            if (view == web && navigation.isSite(url)) cookies.flush()
+            if (view != web || !navigation.isSite(url)) return
+            cookies.flush()
+            if (view.url != url || errorPanel.isVisible || firstPageVisible) return
+            view.postVisualStateCallback(0, object : WebView.VisualStateCallback() {
+                override fun onComplete(requestId: Long) {
+                    if (view == web && view.url == url && !errorPanel.isVisible && !firstPageVisible) {
+                        firstPageVisible = true
+                        hideStartup()
+                        if (tv) view.requestFocus()
+                    }
+                }
+            })
         }
 
         override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
@@ -219,7 +242,7 @@ internal class SiteWebView(
         override fun onProgressChanged(view: WebView, newProgress: Int) {
             if (view != web) return
             loading.progress = newProgress
-            loading.visibility = if (newProgress < 100 && !errorPanel.isVisible) View.VISIBLE else View.INVISIBLE
+            loading.visibility = if (firstPageVisible && newProgress < 100 && !errorPanel.isVisible) View.VISIBLE else View.INVISIBLE
         }
 
         override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean {
@@ -276,7 +299,19 @@ internal class SiteWebView(
         if (visible) insets.show(bar) else insets.hide(bar)
     }
 
+    private fun showStartup() {
+        startup.isVisible = true
+        startup.removeCallbacks(startupTimeout)
+        startup.postDelayed(startupTimeout, 25_000L)
+    }
+
+    private fun hideStartup() {
+        startup.removeCallbacks(startupTimeout)
+        startup.isVisible = false
+    }
+
     private fun showError(message: String) {
+        hideStartup()
         errorMessage.text = message
         loading.visibility = View.INVISIBLE
         web?.visibility = View.INVISIBLE
