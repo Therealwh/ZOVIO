@@ -2,7 +2,7 @@
 
 ZOVIO — приложение для просмотра фильмов и сериалов онлайн. Ищите, что посмотреть, сохраняйте любимые фильмы и продолжайте просмотр с того места, где остановились.
 
-**[Смотреть онлайн](https://telegram-news.top/)** · **[Скачать приложение](https://github.com/Therealwh/ZOVIO/releases/latest)**
+**[Смотреть онлайн](https://telegram-news.top/)** · **[Скачать приложение для вашего устройства](https://telegram-news.top/install)** · [Все версии на GitHub](https://github.com/Therealwh/ZOVIO/releases)
 
 ![Тёмная панель управления ZOVIO в Windows](docs/images/windows-toolbar.png)
 

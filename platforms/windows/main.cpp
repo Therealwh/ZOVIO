@@ -25,8 +25,10 @@ WINDOWPLACEMENT placement{sizeof(WINDOWPLACEMENT)};
 LONG_PTR windowStyle;
 bool fullscreen, windowFullscreen, playerFullscreen;
 constexpr UINT Update = 107, LeaveFullscreen = 108, FocusToolbar = 109;
-constexpr wchar_t StartupPage[] = L"https://telegram-news.top/?zovio_platform=windows&zovio_version=0.1.0";
-constexpr wchar_t UpdatePage[] = L"https://telegram-news.top/install?platform=windows&version=0.1.0";
+#define ZOVIO_VERSION L"0.1.1"
+constexpr wchar_t StartupPage[] = L"https://telegram-news.top/?zovio_platform=windows&zovio_version=" ZOVIO_VERSION;
+constexpr wchar_t UpdatePage[] = L"https://telegram-news.top/install?platform=windows&version=" ZOVIO_VERSION;
+#undef ZOVIO_VERSION
 UINT windowDpi = 96;
 HFONT toolbarFont;
 toolbar::Button actions[] = {
@@ -200,6 +202,10 @@ void ToggleWindowFullscreen() {
 
 void ExitWindowFullscreen() {
     windowFullscreen = false;
+    if (playerFullscreen && web) {
+        // Родительский документ может закрыть полный экран, открытый плеером во вложенном кадре.
+        web->ExecuteScript(L"if (document.fullscreenElement) document.exitFullscreen().catch(() => {});", nullptr);
+    }
     SetFullscreen(playerFullscreen);
 }
 
@@ -309,7 +315,7 @@ void SetUpWebView() {
                 if (SUCCEEDED(args->get_PhysicalKeyStatus(&physical)) && !physical.WasKeyDown) {
                     PostMessageW(window, WM_COMMAND, Fullscreen, 0);
                 }
-            } else if (down && key == VK_ESCAPE && windowFullscreen && !playerFullscreen) {
+            } else if (down && key == VK_ESCAPE && fullscreen) {
                 args->put_Handled(TRUE);
                 PostMessageW(window, WM_COMMAND, LeaveFullscreen, 0);
             } else if (down && key == VK_F6 && !fullscreen) {
@@ -423,7 +429,7 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpara
             if ((lparam & (1LL << 30)) == 0) ToggleWindowFullscreen();
             return 0;
         }
-        if (wparam == VK_ESCAPE && windowFullscreen && !playerFullscreen) { ExitWindowFullscreen(); return 0; }
+        if (wparam == VK_ESCAPE && fullscreen) { ExitWindowFullscreen(); return 0; }
         if (wparam == VK_F6 && !fullscreen) {
             bool onToolbar = false;
             for (const auto& action : actions) if (action.handle && GetFocus() == action.handle) onToolbar = true;
