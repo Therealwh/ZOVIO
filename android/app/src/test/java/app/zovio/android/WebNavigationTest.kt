@@ -4,11 +4,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class WebNavigationTest {
-    private val navigation = WebNavigation("https://staging.example.org:8443")
+    private val navigation = WebNavigation("https://staging.example.org:8443", "0.2.3")
 
-    @Test fun `fresh TV launch sets site TV mode while phone launch stays adaptive`() {
-        assertEquals("https://staging.example.org:8443/catalog?zovio=tv", navigation.startPage(tv = true))
-        assertEquals("https://staging.example.org:8443/catalog", navigation.startPage(tv = false))
+    @Test fun `fresh launches report the shell platform and release version and keep TV mode`() {
+        assertEquals("https://staging.example.org:8443/catalog?zovio=tv&zovio_platform=android-tv&zovio_version=0.2.3",
+            navigation.startPage(tv = true))
+        assertEquals("https://staging.example.org:8443/catalog?zovio_platform=android&zovio_version=0.2.3",
+            navigation.startPage(tv = false))
     }
 
     @Test fun `site mode switch and its redirect stay in the WebView`() {
@@ -49,7 +51,33 @@ class WebNavigationTest {
             navigation.forRequest(link, mainFrame = true, userGesture = true))
         assertEquals(WebNavigation.Destination.BLOCK,
             navigation.forRequest(link, mainFrame = true, userGesture = false))
-        for (url in listOf("http://t.me/share/url", "https://t.me:8443/share/url", "https://t.me.example/share/url", "https://x@t.me/share/url")) {
+        for (url in listOf("http://t.me/share/url", "https://t.me:8443/share/url", "https://t.me.example/share/url", "https://x@t.me/share/url", "https://t.me/other")) {
+            assertEquals(url, WebNavigation.Destination.BLOCK,
+                navigation.forRequest(url, mainFrame = true, userGesture = true))
+        }
+    }
+
+    @Test fun `GitHub handoff requires a click on a ZOVIO release page or APK`() {
+        val github = "https://github.com/Therealwh/ZOVIO/releases"
+        val allowed = listOf(github, "$github/latest", "$github/tag/v0.1.0",
+            "$github/download/v0.1.0/ZOVIO-debug.apk", "$github/latest/download/ZOVIO-debug.apk")
+        for (url in allowed) {
+            assertEquals(url, WebNavigation.Destination.EXTERNAL_APP,
+                navigation.forRequest(url, mainFrame = true, userGesture = true))
+            assertEquals(url, WebNavigation.Destination.BLOCK,
+                navigation.forRequest(url, mainFrame = true, userGesture = false))
+            assertEquals(url, WebNavigation.Destination.WEB_VIEW,
+                navigation.forRequest(url, mainFrame = false, userGesture = true))
+        }
+
+        val rejected = listOf(
+            "https://github.com/other/ZOVIO/releases", "https://github.com/Therealwh/ZOVIO/issues",
+            "https://github.com.evil.example/Therealwh/ZOVIO/releases",
+            "https://github.com:8443/Therealwh/ZOVIO/releases", "$github/latest?redirect=https://evil.example",
+            "$github/tag/not-a-version", "$github/tag/v00.1.0", "$github/download/v0.1.0/other.apk",
+            "$github/download/v0.1.0/ZOVIO-debug.apk/extra", "$github/../releases", "$github/latest%2fdownload/ZOVIO-debug.apk",
+        )
+        for (url in rejected) {
             assertEquals(url, WebNavigation.Destination.BLOCK,
                 navigation.forRequest(url, mainFrame = true, userGesture = true))
         }

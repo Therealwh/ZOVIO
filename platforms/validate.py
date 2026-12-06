@@ -27,7 +27,8 @@ class Launcher(HTMLParser):
         self.elements.append((tag, dict(attrs)))
 
 
-def validate_launcher(app):
+def validate_launcher(app, platform):
+    start = f"{TV_START}&zovio_platform={platform}&zovio_version=0.1.0"
     page = Launcher()
     page.feed((app / "index.html").read_text(encoding="utf-8"))
     page.close()
@@ -37,9 +38,9 @@ def validate_launcher(app):
     policies = {attrs.get("http-equiv", "").lower(): attrs.get("content")
                 for tag, attrs in page.elements if tag == "meta" and "http-equiv" in attrs}
     check(policies == {"content-security-policy": "default-src 'none'; base-uri 'none'; form-action 'none'",
-                       "refresh": f"0; url={TV_START}"}, f"{app}: invalid CSP or redirect")
+                       "refresh": f"0; url={start}"}, f"{app}: invalid CSP or redirect")
     links = [attrs for tag, attrs in page.elements if tag == "a"]
-    check(len(links) == 1 and links[0].get("href") == TV_START and "target" not in links[0],
+    check(len(links) == 1 and links[0].get("href") == start and "target" not in links[0],
           f"{app}: fallback link must use the same top-level HTTPS URL")
 
 
@@ -62,7 +63,7 @@ def validate_tizen(app):
           root.find(WIDGET + "content").get("src") == "index.html", "Tizen: expected unprivileged local entry point")
     check(root.find(WIDGET + "icon").get("src") == "icon.png", "Tizen: invalid icon path")
     validate_icon(app / "icon.png", 117)
-    validate_launcher(app)
+    validate_launcher(app, "tizen")
 
 
 def validate_webos(app):
@@ -73,7 +74,7 @@ def validate_webos(app):
     for field, filename, size in [("icon", "icon.png", 80), ("largeIcon", "large-icon.png", 130)]:
         check(manifest.get(field) == filename, f"webOS: invalid {field} path")
         validate_icon(app / filename, size)
-    validate_launcher(app)
+    validate_launcher(app, "webos")
 
 
 if __name__ == "__main__":

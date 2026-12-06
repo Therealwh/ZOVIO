@@ -1,6 +1,6 @@
 # ZOVIO для LG webOS TV
 
-В `app/` находится проект по схеме LG Hosted Web App. Локальная стартовая страница открывает `https://telegram-news.top/catalog?zovio=tv` в том же окне. Для этого не требуются Luna API. [Типы приложений webOS TV](https://webostv.developer.lge.com/develop/getting-started/web-app-types)
+В `app/` находится проект по схеме LG Hosted Web App. Локальная стартовая страница открывает `https://telegram-news.top/catalog?zovio=tv&zovio_platform=webos&zovio_version=0.1.0` в том же окне. Для этого не требуются Luna API. [Типы приложений webOS TV](https://webostv.developer.lge.com/develop/getting-started/web-app-types)
 
 ## Сборка IPK
 

@@ -7,6 +7,7 @@ plugins {
 
 val configuredOrigin = providers.gradleProperty("zovio.siteOrigin").orElse("https://telegram-news.top").get()
 val siteOrigin = URI(configuredOrigin)
+val updateVersion = "0.1.0"
 require(siteOrigin.scheme == "https" && siteOrigin.host != null && siteOrigin.userInfo == null &&
     siteOrigin.rawQuery == null && siteOrigin.rawFragment == null && siteOrigin.path in listOf("", "/")) {
     "zovio.siteOrigin must be an HTTPS origin"
@@ -21,7 +22,8 @@ android {
         minSdk = 24
         targetSdk = 36
         versionCode = 1
-        versionName = "0.1.0"
+        versionName = updateVersion
+        buildConfigField("String", "UPDATE_VERSION", "\"$updateVersion\"")
         buildConfigField("String", "SITE_ORIGIN", "\"${siteOrigin.toASCIIString().trimEnd('/')}\"")
     }
 

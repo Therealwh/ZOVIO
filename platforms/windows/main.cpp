@@ -5,6 +5,7 @@
 #include <wrl.h>
 #include <WebView2.h>
 #include <WebView2EnvironmentOptions.h>
+#include "toolbar.h"
 #include <cstdio>
 #include <filesystem>
 #include <string>
@@ -22,8 +23,45 @@ ComPtr<ICoreWebView2Controller> controller;
 ComPtr<ICoreWebView2> web;
 WINDOWPLACEMENT placement{sizeof(WINDOWPLACEMENT)};
 LONG_PTR windowStyle;
-HMENU windowMenu;
-bool fullscreen;
+bool fullscreen, windowFullscreen, playerFullscreen;
+constexpr UINT Update = 107, LeaveFullscreen = 108, FocusToolbar = 109;
+constexpr wchar_t StartupPage[] = L"https://telegram-news.top/?zovio_platform=windows&zovio_version=0.1.0";
+constexpr wchar_t UpdatePage[] = L"https://telegram-news.top/install?platform=windows&version=0.1.0";
+UINT windowDpi = 96;
+HFONT toolbarFont;
+toolbar::Button actions[] = {
+    {Back, L"‹  Назад", L"Назад (Alt+←)", 82},
+    {Forward, L"Вперёд  ›", L"Вперёд (Alt+→)", 92},
+    {Home, L"Главная", L"На главную", 86},
+    {Refresh, L"Обновить", L"Обновить страницу (F5)", 98},
+    {Fullscreen, L"Полный экран", L"Полный экран (F11). Выход по Esc", 122},
+    {Update, L"Проверить обновления", L"Проверить обновления ZOVIO", 175},
+};
+
+int Scale(int value) { return toolbar::Scale(value, windowDpi); }
+int ToolbarHeight() { return fullscreen ? 0 : Scale(48); }
+
+void UpdateToolbarFont() {
+    if (toolbarFont) DeleteObject(toolbarFont);
+    toolbarFont = CreateFontW(-Scale(14), 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                              OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                              DEFAULT_PITCH, L"Segoe UI");
+}
+
+void FocusPage() {
+    if (controller) controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+}
+
+void FocusNextButton(HWND previous, bool reverse) {
+    const int count = static_cast<int>(std::size(actions));
+    int index = reverse ? count : -1;
+    for (int i = 0; i < count; ++i) if (actions[i].handle && actions[i].handle == previous) index = i;
+    for (int i = index + (reverse ? -1 : 1); i >= 0 && i < count; i += reverse ? -1 : 1) {
+        const auto button = actions[i].handle;
+        if (IsWindowVisible(button) && IsWindowEnabled(button)) { SetFocus(button); return; }
+    }
+    FocusPage();
+}
 
 std::wstring_view HttpsAuthority(std::wstring_view uri) {
     if (!uri.starts_with(L"https://") || uri.find_first_of(L"\\\r\n\t ") != uri.npos) return {};
@@ -34,6 +72,26 @@ std::wstring_view HttpsAuthority(std::wstring_view uri) {
 bool IsSite(std::wstring_view uri) {
     const auto host = HttpsAuthority(uri);
     return host == L"telegram-news.top" || host == L"telegram-news.top:443";
+}
+
+bool IsReleaseLink(std::wstring_view uri) {
+    constexpr std::wstring_view project = L"https://github.com/Therealwh/ZOVIO/releases";
+    if (!uri.starts_with(project)) return false;
+    uri.remove_prefix(project.size());
+    if (uri.empty() || uri == L"/latest") return true;
+    constexpr std::wstring_view download = L"/download/v";
+    constexpr std::wstring_view package = L"/ZOVIO.exe";
+    if (!uri.starts_with(download) || !uri.ends_with(package)) return false;
+    uri.remove_prefix(download.size());
+    uri.remove_suffix(package.size());
+    for (int part = 0; part < 3; ++part) {
+        const auto dot = uri.find(L'.');
+        if ((part == 2) != (dot == uri.npos)) return false;
+        const auto number = uri.substr(0, dot);
+        if (number.empty() || number.size() > 9 || number.find_first_not_of(L"0123456789") != number.npos) return false;
+        if (part < 2) uri.remove_prefix(dot + 1);
+    }
+    return true;
 }
 
 bool IsShareLink(std::wstring_view uri) {
@@ -92,10 +150,24 @@ bool RestoreWindowPlacement() {
 }
 
 void Resize() {
-    if (!controller) return;
     RECT bounds{};
     GetClientRect(window, &bounds);
-    controller->put_Bounds(bounds);
+    int left = Scale(12);
+    for (const auto& action : actions) {
+        if (!action.handle) continue;
+        if (fullscreen) ShowWindow(action.handle, SW_HIDE);
+        else {
+            const int width = Scale(action.width);
+            SetWindowPos(action.handle, nullptr, left, Scale(7), width, Scale(34), SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            left += width + Scale(6);
+        }
+    }
+    const int height = ToolbarHeight();
+    bounds.top = height;
+    if (bounds.bottom < bounds.top) bounds.bottom = bounds.top;
+    if (controller) controller->put_Bounds(bounds);
+    const RECT bar{0, 0, bounds.right, Scale(48)};
+    InvalidateRect(window, &bar, FALSE);
 }
 
 void SetFullscreen(bool enabled) {
@@ -104,8 +176,6 @@ void SetFullscreen(bool enabled) {
     if (enabled) {
         GetWindowPlacement(window, &placement);
         windowStyle = GetWindowLongPtrW(window, GWL_STYLE);
-        windowMenu = GetMenu(window);
-        SetMenu(window, nullptr);
         MONITORINFO monitor{sizeof(MONITORINFO)};
         GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &monitor);
         const RECT& area = monitor.rcMonitor;
@@ -114,12 +184,33 @@ void SetFullscreen(bool enabled) {
                      SWP_NOZORDER | SWP_FRAMECHANGED);
     } else {
         SetWindowLongPtrW(window, GWL_STYLE, windowStyle);
-        SetMenu(window, windowMenu);
         SetWindowPlacement(window, &placement);
         SetWindowPos(window, nullptr, 0, 0, 0, 0,
                      SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER | SWP_FRAMECHANGED);
     }
     Resize();
+}
+
+void ToggleWindowFullscreen() {
+    if (playerFullscreen) return;
+    windowFullscreen = !windowFullscreen;
+    SetFullscreen(windowFullscreen);
+    if (windowFullscreen) FocusPage();
+}
+
+void ExitWindowFullscreen() {
+    windowFullscreen = false;
+    SetFullscreen(playerFullscreen);
+}
+
+void UpdateNavigation() {
+    BOOL back = FALSE, forward = FALSE;
+    if (web) {
+        web->get_CanGoBack(&back);
+        web->get_CanGoForward(&forward);
+    }
+    EnableWindow(actions[0].handle, back);
+    EnableWindow(actions[1].handle, forward);
 }
 
 void Navigate(bool forward) {
@@ -138,12 +229,24 @@ void SetUpWebView() {
         settings->put_IsWebMessageEnabled(FALSE);
     }
 
+    ComPtr<ICoreWebView2Controller2> colors;
+    if (SUCCEEDED(controller.As(&colors))) colors->put_DefaultBackgroundColor({255, 11, 12, 16});
+
     EventRegistrationToken token{};
+    web->add_HistoryChanged(Callback<ICoreWebView2HistoryChangedEventHandler>(
+        [](ICoreWebView2*, IUnknown*) -> HRESULT { UpdateNavigation(); return S_OK; }).Get(), &token);
     // Относится к переходам самого окна: вложенные кадры плееров и рекламы не затрагивает.
     web->add_NavigationStarting(Callback<ICoreWebView2NavigationStartingEventHandler>(
         [](ICoreWebView2*, ICoreWebView2NavigationStartingEventArgs* args) -> HRESULT {
             LPWSTR uri = nullptr;
-            if (FAILED(args->get_Uri(&uri)) || !uri || !IsSite(uri)) args->put_Cancel(TRUE);
+            if (FAILED(args->get_Uri(&uri)) || !uri || !IsSite(uri)) {
+                args->put_Cancel(TRUE);
+                BOOL gesture = FALSE, redirected = FALSE;
+                if (uri && IsReleaseLink(uri) && SUCCEEDED(args->get_IsUserInitiated(&gesture)) && gesture &&
+                    SUCCEEDED(args->get_IsRedirected(&redirected)) && !redirected) {
+                    ShellExecuteW(window, L"open", uri, nullptr, nullptr, SW_SHOWNORMAL);
+                }
+            }
             CoTaskMemFree(uri);
             return S_OK;
         }).Get(), &token);
@@ -156,7 +259,7 @@ void SetUpWebView() {
             args->get_Uri(&uri);
             if (gesture && uri) {
                 if (IsSite(uri)) sender->Navigate(uri);
-                else if (IsShareLink(uri)) ShellExecuteW(window, L"open", uri, nullptr, nullptr, SW_SHOWNORMAL);
+                else if (IsShareLink(uri) || IsReleaseLink(uri)) ShellExecuteW(window, L"open", uri, nullptr, nullptr, SW_SHOWNORMAL);
             }
             CoTaskMemFree(uri);
             return S_OK;
@@ -184,7 +287,10 @@ void SetUpWebView() {
     web->add_ContainsFullScreenElementChanged(Callback<ICoreWebView2ContainsFullScreenElementChangedEventHandler>(
         [](ICoreWebView2* sender, IUnknown*) -> HRESULT {
             BOOL containsFullscreen = FALSE;
-            if (SUCCEEDED(sender->get_ContainsFullScreenElement(&containsFullscreen))) SetFullscreen(containsFullscreen != FALSE);
+            if (SUCCEEDED(sender->get_ContainsFullScreenElement(&containsFullscreen))) {
+                playerFullscreen = containsFullscreen != FALSE;
+                SetFullscreen(windowFullscreen || playerFullscreen);
+            }
             return S_OK;
         }).Get(), &token);
     controller->add_AcceleratorKeyPressed(Callback<ICoreWebView2AcceleratorKeyPressedEventHandler>(
@@ -199,7 +305,16 @@ void SetUpWebView() {
                 PostMessageW(window, WM_COMMAND, Refresh, 0);
             } else if (down && key == VK_F11) {
                 args->put_Handled(TRUE);
-                PostMessageW(window, WM_COMMAND, Fullscreen, 0);
+                COREWEBVIEW2_PHYSICAL_KEY_STATUS physical{};
+                if (SUCCEEDED(args->get_PhysicalKeyStatus(&physical)) && !physical.WasKeyDown) {
+                    PostMessageW(window, WM_COMMAND, Fullscreen, 0);
+                }
+            } else if (down && key == VK_ESCAPE && windowFullscreen && !playerFullscreen) {
+                args->put_Handled(TRUE);
+                PostMessageW(window, WM_COMMAND, LeaveFullscreen, 0);
+            } else if (down && key == VK_F6 && !fullscreen) {
+                args->put_Handled(TRUE);
+                PostMessageW(window, WM_COMMAND, FocusToolbar, 0);
             } else if (event == COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN && !fullscreen) {
                 // Alt+стрелки работают как в браузере; в полноэкранном режиме клавиши уходят плееру.
                 if (key == VK_LEFT) {
@@ -215,7 +330,7 @@ void SetUpWebView() {
 
     Resize();
     controller->put_IsVisible(TRUE);
-    web->Navigate(Site);
+    web->Navigate(StartupPage);
 }
 
 void ShowStartupError() {
@@ -258,7 +373,44 @@ void StartWebView() {
 
 LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
     switch (message) {
-    case WM_SIZE: Resize(); return 0;
+    case WM_SIZE: if (window) Resize(); return 0;
+    case WM_GETMINMAXINFO:
+        reinterpret_cast<MINMAXINFO*>(lparam)->ptMinTrackSize = {Scale(730), Scale(420)};
+        return 0;
+    case WM_DPICHANGED: {
+        windowDpi = HIWORD(wparam);
+        UpdateToolbarFont();
+        const RECT& area = *reinterpret_cast<RECT*>(lparam);
+        if (!fullscreen) SetWindowPos(hwnd, nullptr, area.left, area.top, area.right - area.left,
+                                      area.bottom - area.top, SWP_NOZORDER | SWP_NOACTIVATE);
+        if (window) Resize();
+        return 0;
+    }
+    case WM_SETTINGCHANGE:
+        toolbar::DarkCaption(hwnd);
+        RedrawWindow(hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN);
+        break;
+    case WM_DRAWITEM: {
+        const auto& item = *reinterpret_cast<DRAWITEMSTRUCT*>(lparam);
+        if (item.CtlType == ODT_BUTTON) { toolbar::Draw(item, toolbarFont, windowDpi, item.CtlID == Update); return TRUE; }
+        break;
+    }
+    case WM_PAINT: {
+        PAINTSTRUCT paint{};
+        const auto dc = BeginPaint(hwnd, &paint);
+        RECT bar{};
+        GetClientRect(hwnd, &bar);
+        toolbar::Fill(dc, bar, RGB(11, 12, 16));
+        bar.bottom = ToolbarHeight();
+        if (bar.bottom > 0) {
+            const bool contrast = toolbar::HighContrast();
+            toolbar::Fill(dc, bar, contrast ? GetSysColor(COLOR_BTNFACE) : toolbar::Surface);
+            bar.top = bar.bottom - 1;
+            toolbar::Fill(dc, bar, contrast ? GetSysColor(COLOR_BTNTEXT) : toolbar::Border);
+        }
+        EndPaint(hwnd, &paint);
+        return 0;
+    }
     case WM_MOVE:
         if (controller) controller->NotifyParentWindowPositionChanged();
         return 0;
@@ -267,7 +419,22 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpara
         return 0;
     case WM_KEYDOWN:
         if (wparam == VK_F5 && web) { web->Reload(); return 0; }
-        if (wparam == VK_F11) { SetFullscreen(!fullscreen); return 0; }
+        if (wparam == VK_F11) {
+            if ((lparam & (1LL << 30)) == 0) ToggleWindowFullscreen();
+            return 0;
+        }
+        if (wparam == VK_ESCAPE && windowFullscreen && !playerFullscreen) { ExitWindowFullscreen(); return 0; }
+        if (wparam == VK_F6 && !fullscreen) {
+            bool onToolbar = false;
+            for (const auto& action : actions) if (action.handle && GetFocus() == action.handle) onToolbar = true;
+            if (onToolbar) FocusPage();
+            else FocusNextButton(nullptr, false);
+            return 0;
+        }
+        if (wparam == VK_TAB && !fullscreen) {
+            FocusNextButton(GetFocus(), (GetKeyState(VK_SHIFT) & 0x8000) != 0);
+            return 0;
+        }
         break;
     case WM_XBUTTONDOWN:
         Navigate(GET_XBUTTON_WPARAM(wparam) != XBUTTON1);
@@ -281,13 +448,16 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpara
         case Forward: Navigate(true); return 0;
         case Refresh: if (web) web->Reload(); return 0;
         case Home: if (web) web->Navigate(Site); return 0;
-        case Fullscreen: SetFullscreen(!fullscreen); return 0;
+        case Fullscreen: ToggleWindowFullscreen(); return 0;
+        case LeaveFullscreen: ExitWindowFullscreen(); return 0;
+        case FocusToolbar: FocusNextButton(nullptr, false); return 0;
+        case Update: if (web) web->Navigate(UpdatePage); return 0;
         // Выход идёт через WM_CLOSE, чтобы размер и состояние окна сохранились.
         case Exit: PostMessageW(hwnd, WM_CLOSE, 0, 0); return 0;
         }
         break;
     case WM_DESTROY:
-        if (fullscreen && windowMenu) DestroyMenu(windowMenu);
+        if (toolbarFont) DeleteObject(toolbarFont);
         if (controller) controller->Close();
         web.Reset();
         controller.Reset();
@@ -302,14 +472,14 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpara
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 1;
     // Интерфейс остаётся чётким при масштабе экрана выше 100% (Windows 10 1703 и новее).
-    UINT dpi = 96;
+
     if (HMODULE user32 = GetModuleHandleW(L"user32.dll")) {
         using SetDpiContext = BOOL(WINAPI*)(DPI_AWARENESS_CONTEXT);
         const auto set = reinterpret_cast<SetDpiContext>(GetProcAddress(user32, "SetProcessDpiAwarenessContext"));
         using SystemDpi = UINT(WINAPI*)();
         const auto systemDpi = reinterpret_cast<SystemDpi>(GetProcAddress(user32, "GetDpiForSystem"));
         if (set) set(reinterpret_cast<DPI_AWARENESS_CONTEXT>(-4));
-        if (systemDpi) dpi = systemDpi();
+        if (systemDpi) windowDpi = systemDpi();
     }
     WNDCLASSW type{};
     type.lpfnWndProc = WindowProc;
@@ -320,21 +490,20 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     type.lpszClassName = WindowClass;
     RegisterClassW(&type);
 
-    HMENU menu = CreateMenu();
-    AppendMenuW(menu, MF_STRING, Back, L"Назад");
-    AppendMenuW(menu, MF_STRING, Forward, L"Вперёд");
-    AppendMenuW(menu, MF_STRING, Home, L"Главная");
-    AppendMenuW(menu, MF_STRING, Refresh, L"Обновить (F5)");
-    AppendMenuW(menu, MF_STRING, Fullscreen, L"Полный экран (F11)");
-    AppendMenuW(menu, MF_STRING, Exit, L"Выход");
+    INITCOMMONCONTROLSEX controls{sizeof(controls), ICC_WIN95_CLASSES};
+    InitCommonControlsEx(&controls);
     window = CreateWindowExW(0, WindowClass, L"ZOVIO", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
-                             CW_USEDEFAULT, CW_USEDEFAULT, MulDiv(1180, dpi, 96), MulDiv(800, dpi, 96),
-                             nullptr, menu, instance, nullptr);
+                             CW_USEDEFAULT, CW_USEDEFAULT, Scale(1180), Scale(800),
+                             nullptr, nullptr, instance, nullptr);
     if (!window) {
-        DestroyMenu(menu);
         CoUninitialize();
         return 1;
     }
+    toolbar::DarkCaption(window);
+    UpdateToolbarFont();
+    toolbar::Create(window, instance, std::begin(actions), std::end(actions));
+    UpdateNavigation();
+    Resize();
     ShowWindow(window, RestoreWindowPlacement() ? SW_SHOW : show);
     StartWebView();
     MSG message{};

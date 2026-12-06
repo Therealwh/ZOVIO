@@ -21,7 +21,7 @@ open class MainActivity : ComponentActivity() {
         if (BuildConfig.DEBUG) WebView.setWebContentsDebuggingEnabled(true)
         val modeType = getSystemService(UiModeManager::class.java)?.currentModeType
         val useTvEntry = tvLauncher || modeType == Configuration.UI_MODE_TYPE_TELEVISION
-        val browser = SiteWebView(this, WebNavigation(BuildConfig.SITE_ORIGIN), useTvEntry)
+        val browser = SiteWebView(this, WebNavigation(BuildConfig.SITE_ORIGIN, BuildConfig.UPDATE_VERSION), useTvEntry)
         shell = browser
         setContentView(browser.view)
         browser.start(savedInstanceState?.getBundle(WEB_STATE))

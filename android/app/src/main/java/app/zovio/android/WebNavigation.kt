@@ -4,7 +4,7 @@ import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
-internal class WebNavigation(origin: String) {
+internal class WebNavigation(origin: String, private val updateVersion: String) {
     private val site = origin.toHttpUrl().also {
         require(it.isHttps && it.username.isEmpty() && it.password.isEmpty() &&
             it.encodedPath == "/" && it.query == null && it.fragment == null)
@@ -12,6 +12,8 @@ internal class WebNavigation(origin: String) {
 
     fun startPage(tv: Boolean): String = site.newBuilder().encodedPath("/catalog").apply {
         if (tv) addQueryParameter("zovio", "tv")
+        addQueryParameter("zovio_platform", if (tv) "android-tv" else "android")
+        addQueryParameter("zovio_version", updateVersion)
     }.build().toString()
 
     fun isSite(url: String?): Boolean = httpsUrl(url)?.let {
@@ -29,9 +31,16 @@ internal class WebNavigation(origin: String) {
         return Destination.BLOCK
     }
 
-    private fun isExternalLink(url: String): Boolean = httpsUrl(url)?.let {
-        it.port == 443 && it.host in externalLinks
-    } == true
+    private fun isExternalLink(url: String): Boolean {
+        val link = httpsUrl(url) ?: return false
+        val path = url.substring(8).dropWhile { it !in "/?#" }.takeWhile { it !in "?#" }
+        if (link.port != 443 || path != link.encodedPath) return false
+        return if (link.host == "github.com") {
+            link.query == null && link.fragment == null && githubReleasePath.matches(link.encodedPath)
+        } else {
+            link.encodedPath == externalPaths[link.host]
+        }
+    }
 
     private fun httpsUrl(url: String?): HttpUrl? {
         if (url == null || !url.startsWith("https://", ignoreCase = true) ||
@@ -44,6 +53,16 @@ internal class WebNavigation(origin: String) {
     enum class Destination { WEB_VIEW, EXTERNAL_APP, BLOCK }
 
     private companion object {
-        val externalLinks = setOf("vk.com", "t.me", "api.whatsapp.com", "twitter.com", "www.liveinternet.ru")
+        val externalPaths = mapOf(
+            "vk.com" to "/share.php",
+            "t.me" to "/share/url",
+            "api.whatsapp.com" to "/send",
+            "twitter.com" to "/intent/tweet",
+            "www.liveinternet.ru" to "/stat/telegram-news.top/",
+        )
+        const val RELEASE_TAG = "v(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)"
+        val githubReleasePath = Regex(
+            "/Therealwh/ZOVIO/releases(?:/latest|/tag/$RELEASE_TAG|/(?:latest/download|download/$RELEASE_TAG)/ZOVIO-debug\\.apk)?",
+        )
     }
 }
