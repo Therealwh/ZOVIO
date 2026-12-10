@@ -5,9 +5,11 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.graphics.Color
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.Message
 import android.view.View
-import android.view.ViewGroup
+import android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
@@ -29,6 +31,9 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.isVisible
+import androidx.webkit.WebMessageCompat
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import app.zovio.android.WebNavigation.Destination.BLOCK
 import app.zovio.android.WebNavigation.Destination.EXTERNAL_APP
 import app.zovio.android.WebNavigation.Destination.WEB_VIEW
@@ -71,6 +76,16 @@ internal class SiteWebView(
     private var lastPage = navigation.startPage(tv)
     private var fullscreen: Fullscreen? = null
     private val cookies = CookieManager.getInstance()
+    private val playbackHandler = Handler(Looper.getMainLooper())
+    private val playback = PlaybackLease(
+        schedule = { task, delay -> playbackHandler.postDelayed(task, delay) },
+        cancel = playbackHandler::removeCallbacks,
+        keepScreenOn = { keepOn ->
+            if (keepOn) activity.window.addFlags(FLAG_KEEP_SCREEN_ON)
+            else activity.window.clearFlags(FLAG_KEEP_SCREEN_ON)
+        },
+    )
+    private var playbackPage = PlaybackPage.LOADING
 
     init {
         view.addView(content, FrameLayout.LayoutParams(-1, -1))
@@ -105,14 +120,24 @@ internal class SiteWebView(
         val history = browser.copyBackForwardList()
         val previous = (history.currentIndex - 1 downTo 0).firstOrNull { navigation.isSite(history.getItemAtIndex(it)?.url) }
             ?: return false
+        playback.clear()
         hideError()
         browser.goBackOrForward(previous - history.currentIndex)
         return true
     }
 
-    fun resume() { web?.onResume() }
+    fun resume() {
+        playback.onWindowFocusChanged(activity.hasWindowFocus())
+        playback.onResumeChanged(true)
+        web?.onResume()
+    }
+
+    fun onWindowFocusChanged(focused: Boolean) {
+        playback.onWindowFocusChanged(focused)
+    }
 
     fun pause() {
+        playback.onResumeChanged(false)
         web?.onPause()
         cookies.flush()
     }
@@ -120,6 +145,7 @@ internal class SiteWebView(
     fun save(): Bundle? = web?.let { browser -> Bundle().takeIf { browser.saveState(it) != null } }
 
     fun destroy() {
+        playback.onResumeChanged(false)
         startup.removeCallbacks(startupTimeout)
         hideFullscreen()
         web?.let(::disposeWebView)
@@ -127,6 +153,7 @@ internal class SiteWebView(
 
     private fun disposeWebView(browser: WebView) {
         web = null
+        playback.clear()
         browserHolder.removeView(browser)
         browser.destroy()
     }
@@ -135,9 +162,20 @@ internal class SiteWebView(
         if (!navigation.isSite(url)) return
         val browser = web ?: createWebView()
         val retrying = errorPanel.isVisible
+        startPlaybackNavigation()
         hideError()
         if (!firstPageVisible) showStartup()
         if (retrying && browser.url == url) browser.reload() else browser.loadUrl(url)
+    }
+
+    private fun startPlaybackNavigation() {
+        playbackPage = PlaybackPage.LOADING
+        playback.clear()
+    }
+
+    private fun failPlaybackNavigation() {
+        playbackPage = PlaybackPage.FAILED
+        playback.clear()
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -158,6 +196,16 @@ internal class SiteWebView(
         cookies.setAcceptThirdPartyCookies(browser, false)
         browser.webViewClient = SiteClient()
         browser.webChromeClient = SiteChrome()
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            WebViewCompat.addWebMessageListener(browser, "zovioPlayback", setOf(navigation.siteOrigin)) {
+                sourceView, message, sourceOrigin, isMainFrame, _ ->
+                if (sourceView === web && isMainFrame && sourceOrigin.toString() == navigation.siteOrigin &&
+                    playbackPage == PlaybackPage.READY && message.type == WebMessageCompat.TYPE_STRING
+                ) {
+                    playback.onMessage(message.data)
+                }
+            }
+        }
         browserHolder.addView(browser, 0, FrameLayout.LayoutParams(-1, -1))
     }
 
@@ -183,6 +231,7 @@ internal class SiteWebView(
 
         override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
             if (view != web) return
+            startPlaybackNavigation()
             if (!navigation.isSite(url)) {
                 view.stopLoading()
                 showError("Страница находится за пределами сайта ZOVIO.")
@@ -190,6 +239,12 @@ internal class SiteWebView(
             }
             lastPage = url
             hideError()
+        }
+
+        override fun onPageCommitVisible(view: WebView, url: String) {
+            if (view == web && navigation.isSite(url) && playbackPage == PlaybackPage.LOADING) {
+                playbackPage = PlaybackPage.READY
+            }
         }
 
         override fun onPageFinished(view: WebView, url: String) {
@@ -209,27 +264,37 @@ internal class SiteWebView(
 
         override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
             // The website may also navigate via history.pushState without a page-start callback.
-            if (view == web && !errorPanel.isVisible && navigation.isSite(url)) lastPage = url
+            if (view == web && !errorPanel.isVisible && navigation.isSite(url)) {
+                if (url != lastPage) playback.clear()
+                lastPage = url
+            }
         }
 
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+            if (view != web || !request.isForMainFrame) return
             val url = request.url.toString()
-            if (view == web && request.isForMainFrame && navigation.isSite(url)) {
+            if (navigation.isSite(url)) {
                 lastPage = url
                 showError("Не удалось загрузить страницу. Проверьте подключение к интернету.")
+            } else {
+                failPlaybackNavigation()
             }
         }
 
         override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
+            if (view != web || !request.isForMainFrame) return
             val url = request.url.toString()
-            if (view == web && request.isForMainFrame && navigation.isSite(url) && response.statusCode >= 500) {
+            if (navigation.isSite(url) && response.statusCode >= 500) {
                 lastPage = url
                 showError("Сайт временно недоступен.")
+            } else {
+                failPlaybackNavigation()
             }
         }
 
         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
             if (view == web) {
+                failPlaybackNavigation()
                 hideFullscreen()
                 disposeWebView(view)
                 showError("Страница закрылась. Откройте её снова.")
@@ -311,6 +376,7 @@ internal class SiteWebView(
     }
 
     private fun showError(message: String) {
+        failPlaybackNavigation()
         hideStartup()
         errorMessage.text = message
         loading.visibility = View.INVISIBLE
@@ -346,6 +412,8 @@ internal class SiteWebView(
         val statusVisible: Boolean,
         val navigationVisible: Boolean,
     )
+
+    private enum class PlaybackPage { LOADING, READY, FAILED }
 
     private companion object {
         const val SURFACE = 0xFF0C1119.toInt()

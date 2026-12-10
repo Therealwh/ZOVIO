@@ -6,6 +6,12 @@ import org.junit.Test
 class WebNavigationTest {
     private val navigation = WebNavigation("https://staging.example.org:8443", "0.2.3")
 
+    @Test fun `message bridge uses the canonical origin and keeps nondefault ports`() {
+        assertEquals("https://staging.example.org:8443", navigation.siteOrigin)
+        assertEquals("https://staging.example.org",
+            WebNavigation("https://STAGING.example.org:443/", "0.2.3").siteOrigin)
+    }
+
     @Test fun `fresh launches open the homepage with the shell version and TV mode`() {
         assertEquals("https://staging.example.org:8443/?zovio=tv&zovio_platform=android-tv&zovio_version=0.2.3",
             navigation.startPage(tv = true))

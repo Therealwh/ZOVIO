@@ -10,6 +10,9 @@ internal class WebNavigation(origin: String, private val updateVersion: String) 
             it.encodedPath == "/" && it.query == null && it.fragment == null)
     }
 
+    // HttpUrl serializes the HTTPS default port implicitly, as WebView does for sourceOrigin.
+    val siteOrigin: String = site.toString().removeSuffix("/")
+
     fun startPage(tv: Boolean): String = site.newBuilder().apply {
         if (tv) addQueryParameter("zovio", "tv")
         addQueryParameter("zovio_platform", if (tv) "android-tv" else "android")
