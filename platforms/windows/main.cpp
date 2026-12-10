@@ -8,6 +8,7 @@
 #include "toolbar.h"
 #include <cstdio>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -18,14 +19,19 @@ namespace {
 constexpr wchar_t Site[] = L"https://telegram-news.top/";
 constexpr wchar_t WindowClass[] = L"ZovioDesktopWindow";
 constexpr UINT Back = 101, Refresh = 102, Home = 103, Exit = 104, Forward = 105, Fullscreen = 106;
+constexpr UINT_PTR VideoLeaseTimer = 1;
+constexpr UINT VideoLeaseDurationMs = 8000;
 HWND window;
 ComPtr<ICoreWebView2Controller> controller;
 ComPtr<ICoreWebView2> web;
 WINDOWPLACEMENT placement{sizeof(WINDOWPLACEMENT)};
 LONG_PTR windowStyle;
 bool fullscreen, windowFullscreen, playerFullscreen;
+std::optional<UINT64> navigationId;
+bool videoDocumentReady, closing;
+ULONGLONG videoLeaseExpires;
 constexpr UINT Update = 107, LeaveFullscreen = 108, FocusToolbar = 109;
-#define ZOVIO_VERSION L"0.1.1"
+#define ZOVIO_VERSION L"0.1.3"
 constexpr wchar_t StartupPage[] = L"https://telegram-news.top/?zovio_platform=windows&zovio_version=" ZOVIO_VERSION;
 constexpr wchar_t UpdatePage[] = L"https://telegram-news.top/install?platform=windows&version=" ZOVIO_VERSION;
 #undef ZOVIO_VERSION
@@ -74,6 +80,53 @@ std::wstring_view HttpsAuthority(std::wstring_view uri) {
 bool IsSite(std::wstring_view uri) {
     const auto host = HttpsAuthority(uri);
     return host == L"telegram-news.top" || host == L"telegram-news.top:443";
+}
+
+void ClearVideoLease() {
+    if (!videoLeaseExpires) return;
+    videoLeaseExpires = 0;
+    KillTimer(window, VideoLeaseTimer);
+    SetThreadExecutionState(ES_CONTINUOUS);
+}
+
+void RenewVideoLease() {
+    if (GetForegroundWindow() != window || !IsWindowVisible(window) || IsIconic(window)) {
+        ClearVideoLease();
+        return;
+    }
+    const auto expires = GetTickCount64() + VideoLeaseDurationMs;
+    if (!SetTimer(window, VideoLeaseTimer, VideoLeaseDurationMs, nullptr)) return;
+    if (!videoLeaseExpires && !SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED)) {
+        KillTimer(window, VideoLeaseTimer);
+        return;
+    }
+    videoLeaseExpires = expires;
+}
+
+void ReceiveVideoMessage(ICoreWebView2* sender, ICoreWebView2WebMessageReceivedEventArgs* args) {
+    if (!videoDocumentReady || closing) return;
+
+    // The slash in Site terminates the authority exactly as WebView2 serializes it.
+    LPWSTR source = nullptr, current = nullptr;
+    const bool fromCurrentSite = SUCCEEDED(args->get_Source(&source)) && source &&
+        std::wstring_view(source).starts_with(Site) && SUCCEEDED(sender->get_Source(&current)) &&
+        current && std::wstring_view(source) == current;
+    CoTaskMemFree(current);
+    CoTaskMemFree(source);
+    if (!fromCurrentSite) return;
+
+    LPWSTR message = nullptr;
+    if (SUCCEEDED(args->get_WebMessageAsJson(&message)) && message) {
+        const std::wstring_view json(message);
+        if (json == L"\"zovio:video:tick\"") RenewVideoLease();
+        else if (json == L"\"zovio:video:stop\"") ClearVideoLease();
+    }
+    CoTaskMemFree(message);
+}
+
+void SetWebViewVisible(bool visible) {
+    if (!visible) ClearVideoLease();
+    if (controller) controller->put_IsVisible(visible);
 }
 
 bool IsReleaseLink(std::wstring_view uri) {
@@ -232,7 +285,7 @@ void SetUpWebView() {
     web->get_Settings(&settings);
     if (settings) {
         settings->put_AreHostObjectsAllowed(FALSE);
-        settings->put_IsWebMessageEnabled(FALSE);
+        settings->put_IsWebMessageEnabled(TRUE);
     }
 
     ComPtr<ICoreWebView2Controller2> colors;
@@ -241,11 +294,37 @@ void SetUpWebView() {
     EventRegistrationToken token{};
     web->add_HistoryChanged(Callback<ICoreWebView2HistoryChangedEventHandler>(
         [](ICoreWebView2*, IUnknown*) -> HRESULT { UpdateNavigation(); return S_OK; }).Get(), &token);
+    web->add_WebMessageReceived(Callback<ICoreWebView2WebMessageReceivedEventHandler>(
+        [](ICoreWebView2* sender, ICoreWebView2WebMessageReceivedEventArgs* args) -> HRESULT {
+            ReceiveVideoMessage(sender, args);
+            return S_OK;
+        }).Get(), &token);
+    web->add_ProcessFailed(Callback<ICoreWebView2ProcessFailedEventHandler>(
+        [](ICoreWebView2*, ICoreWebView2ProcessFailedEventArgs* args) -> HRESULT {
+            COREWEBVIEW2_PROCESS_FAILED_KIND kind{};
+            if (FAILED(args->get_ProcessFailedKind(&kind)) ||
+                kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED ||
+                kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED ||
+                kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE) {
+                ClearVideoLease();
+                videoDocumentReady = false;
+                navigationId.reset();
+            } else if (kind == COREWEBVIEW2_PROCESS_FAILED_KIND_FRAME_RENDER_PROCESS_EXITED) {
+                ClearVideoLease();
+            }
+            return S_OK;
+        }).Get(), &token);
     // Относится к переходам самого окна: вложенные кадры плееров и рекламы не затрагивает.
     web->add_NavigationStarting(Callback<ICoreWebView2NavigationStartingEventHandler>(
         [](ICoreWebView2*, ICoreWebView2NavigationStartingEventArgs* args) -> HRESULT {
+            ClearVideoLease();
             LPWSTR uri = nullptr;
-            if (FAILED(args->get_Uri(&uri)) || !uri || !IsSite(uri)) {
+            if (SUCCEEDED(args->get_Uri(&uri)) && uri && IsSite(uri)) {
+                videoDocumentReady = false;
+                navigationId.reset();
+                UINT64 id;
+                if (SUCCEEDED(args->get_NavigationId(&id))) navigationId = id;
+            } else {
                 args->put_Cancel(TRUE);
                 BOOL gesture = FALSE, redirected = FALSE;
                 if (uri && IsReleaseLink(uri) && SUCCEEDED(args->get_IsUserInitiated(&gesture)) && gesture &&
@@ -281,12 +360,20 @@ void SetUpWebView() {
         }).Get(), &token);
     web->add_NavigationCompleted(Callback<ICoreWebView2NavigationCompletedEventHandler>(
         [](ICoreWebView2*, ICoreWebView2NavigationCompletedEventArgs* args) -> HRESULT {
+            UINT64 id;
+            if (FAILED(args->get_NavigationId(&id)) || navigationId != id) return S_OK;
+            navigationId.reset();
+
             BOOL success = FALSE;
             COREWEBVIEW2_WEB_ERROR_STATUS status{};
             args->get_IsSuccess(&success);
             args->get_WebErrorStatus(&status);
-            if (!success && status != COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED) {
-                SetWindowTextW(window, L"ZOVIO | Не удалось загрузить страницу. Нажмите F5 для повтора");
+            videoDocumentReady = success != FALSE;
+            if (!success) {
+                ClearVideoLease();
+                if (status != COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED) {
+                    SetWindowTextW(window, L"ZOVIO | Не удалось загрузить страницу. Нажмите F5 для повтора");
+                }
             }
             return S_OK;
         }).Get(), &token);
@@ -335,7 +422,7 @@ void SetUpWebView() {
         }).Get(), &token);
 
     Resize();
-    controller->put_IsVisible(TRUE);
+    SetWebViewVisible(IsWindowVisible(window) && !IsIconic(window));
     web->Navigate(StartupPage);
 }
 
@@ -379,7 +466,33 @@ void StartWebView() {
 
 LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
     switch (message) {
-    case WM_SIZE: if (window) Resize(); return 0;
+    case WM_ACTIVATE:
+        if (LOWORD(wparam) == WA_INACTIVE) ClearVideoLease();
+        break;
+    case WM_SIZE:
+        if (window) {
+            if (wparam == SIZE_MINIMIZED) SetWebViewVisible(false);
+            else {
+                Resize();
+                SetWebViewVisible(IsWindowVisible(hwnd) && !IsIconic(hwnd));
+            }
+        }
+        return 0;
+    case WM_SHOWWINDOW:
+        SetWebViewVisible(wparam && !IsIconic(hwnd));
+        break;
+    case WM_WINDOWPOSCHANGED: {
+        const auto& position = *reinterpret_cast<WINDOWPOS*>(lparam);
+        if (position.flags & SWP_HIDEWINDOW) SetWebViewVisible(false);
+        else if (position.flags & SWP_SHOWWINDOW) SetWebViewVisible(!IsIconic(hwnd));
+        break;
+    }
+    case WM_TIMER:
+        if (wparam == VideoLeaseTimer) {
+            if (videoLeaseExpires && GetTickCount64() >= videoLeaseExpires) ClearVideoLease();
+            return 0;
+        }
+        break;
     case WM_GETMINMAXINFO:
         reinterpret_cast<MINMAXINFO*>(lparam)->ptMinTrackSize = {Scale(730), Scale(420)};
         return 0;
@@ -446,6 +559,8 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpara
         Navigate(GET_XBUTTON_WPARAM(wparam) != XBUTTON1);
         return TRUE;
     case WM_CLOSE:
+        closing = true;
+        ClearVideoLease();
         SaveWindowPlacement();
         break;
     case WM_COMMAND:
@@ -463,6 +578,8 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpara
         }
         break;
     case WM_DESTROY:
+        closing = true;
+        ClearVideoLease();
         if (toolbarFont) DeleteObject(toolbarFont);
         if (controller) controller->Close();
         web.Reset();

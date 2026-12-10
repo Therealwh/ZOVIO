@@ -7,8 +7,8 @@ plugins {
 
 val configuredOrigin = providers.gradleProperty("zovio.siteOrigin").orElse("https://telegram-news.top").get()
 val siteOrigin = URI(configuredOrigin)
-val updateVersion = "0.1.2"
-val releaseCode = providers.gradleProperty("zovio.versionCode").map(String::toInt).orElse(9)
+val updateVersion = "0.1.3"
+val releaseCode = providers.gradleProperty("zovio.versionCode").map(String::toInt).orElse(10)
 val releaseSigning = listOf("ZOVIO_KEYSTORE", "ZOVIO_STORE_PASSWORD", "ZOVIO_KEY_ALIAS", "ZOVIO_KEY_PASSWORD")
     .map { providers.environmentVariable(it).orNull?.takeIf(String::isNotEmpty) }
 require(releaseSigning.all { it == null } || releaseSigning.none { it == null }) {
@@ -67,6 +67,7 @@ kotlin { jvmToolchain(21); compilerOptions { jvmTarget.set(org.jetbrains.kotlin.
 dependencies {
     implementation("androidx.activity:activity-ktx:1.13.0")
     implementation("androidx.core:core-ktx:1.18.0")
+    implementation("androidx.webkit:webkit:1.17.1")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     testImplementation("junit:junit:4.13.2")
 }

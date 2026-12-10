@@ -42,6 +42,11 @@ open class MainActivity : ComponentActivity() {
         super.onPause()
     }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        shell?.onWindowFocusChanged(hasFocus)
+    }
+
     override fun onSaveInstanceState(outState: Bundle) {
         shell?.save()?.let { outState.putBundle(WEB_STATE, it) }
         super.onSaveInstanceState(outState)
